@@ -129,7 +129,11 @@ const els = {
   themeToggle: document.getElementById('themeToggle'),
   themeDot:    document.getElementById('themeDot'),
   themeMenu:   document.getElementById('themeMenu'),
+  announce:    document.getElementById('announce'),
 };
+
+/* Popover API support (Baseline 2025). Older browsers fall back to toggling `hidden`. */
+const supportsPopover = Object.hasOwn(HTMLElement.prototype, 'popover');
 
 /* The animated cursor element — created once, repositioned constantly */
 const cursor = document.createElement('div');
@@ -186,11 +190,20 @@ function applyTheme(name) {
 
   currentTheme = name;
   els.themeDot.style.background = p.accent;
-  // Highlight the active item in the menu
+  // Light palettes get light native UI (caret, scrollbars, popover), dark ones dark
+  document.documentElement.style.colorScheme = isLight(p.bg) ? 'light' : 'dark';
+  // Mark the active item in the menu (aria-pressed is read out by screen readers)
   [...els.themeMenu.children].forEach((b) =>
-    b.classList.toggle('active', b.dataset.theme === name)
+    b.setAttribute('aria-pressed', String(b.dataset.theme === name))
   );
   try { localStorage.setItem(LS_THEME, name); } catch (e) { /* ignore */ }
+}
+
+/** Rough perceived lightness of a #rrggbb colour, to pick a light or dark color-scheme. */
+function isLight(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.6;
 }
 
 /** Build the theme menu items (a swatch + name per palette). */
@@ -202,7 +215,7 @@ function buildThemeMenu() {
     btn.type = 'button';
     btn.className = 'theme-item';
     btn.dataset.theme = name;
-    btn.setAttribute('role', 'menuitemradio');
+    btn.setAttribute('aria-pressed', 'false');
     btn.innerHTML =
       `<span class="theme-swatch" style="background:${p.bg}">` +
         `<span class="theme-dot-sm" style="background:${p.accent}"></span>` +
@@ -213,17 +226,23 @@ function buildThemeMenu() {
   });
 }
 
-function openThemeMenu() {
-  els.themeMenu.hidden = false;
-  els.themeToggle.setAttribute('aria-expanded', 'true');
+/* With the Popover API the browser handles opening, Esc and outside clicks.
+   These helpers only matter for closing it ourselves and for the fallback. */
+function isThemeMenuOpen() {
+  return supportsPopover ? els.themeMenu.matches(':popover-open') : !els.themeMenu.hidden;
 }
 function closeThemeMenu() {
-  els.themeMenu.hidden = true;
-  els.themeToggle.setAttribute('aria-expanded', 'false');
+  if (supportsPopover) { if (isThemeMenuOpen()) els.themeMenu.hidePopover(); }
+  else {
+    els.themeMenu.hidden = true;
+    els.themeToggle.setAttribute('aria-expanded', 'false');
+  }
 }
 function toggleThemeMenu() {
-  if (els.themeMenu.hidden) openThemeMenu();
-  else closeThemeMenu();
+  if (supportsPopover) return; // popovertarget does it natively
+  const open = els.themeMenu.hidden;
+  els.themeMenu.hidden = !open;
+  els.themeToggle.setAttribute('aria-expanded', String(open));
 }
 
 /* =========================================================================
@@ -578,6 +597,11 @@ function finish() {
   els.live.classList.remove('visible');
   els.results.classList.add('visible');
   els.results.setAttribute('aria-hidden', 'false');
+
+  // Announce the result once, politely
+  els.announce.textContent =
+    `Test finished. ${wpm} words per minute, ${computeAccuracy()}% accuracy` +
+    (isNewBest ? '. New personal best.' : '.');
 }
 
 function getBest() {
@@ -627,7 +651,10 @@ function restart() {
   els.liveWpm.textContent = '0';
   els.liveAcc.textContent = '100';
 
+  els.announce.textContent = '';
+
   renderWords();
+  resetCapture();
   els.capture.focus();
 }
 
@@ -706,7 +733,8 @@ els.restart.addEventListener('click', () => {
 // Keep the hidden input focused so we always capture keystrokes
 els.words.addEventListener('click', () => els.capture.focus());
 
-// Theme switcher
+// Theme switcher (the fallback path only; popovertarget handles it natively)
+if (!supportsPopover) els.themeMenu.hidden = true;
 els.themeToggle.addEventListener('click', toggleThemeMenu);
 els.themeMenu.addEventListener('click', (e) => {
   const btn = e.target.closest('.theme-item');
@@ -715,9 +743,9 @@ els.themeMenu.addEventListener('click', (e) => {
   closeThemeMenu();
   els.capture.focus();
 });
-// Click outside the picker closes the menu
+// Click outside the picker closes the menu (the popover does this itself)
 document.addEventListener('click', (e) => {
-  if (!els.themePicker.contains(e.target) && !els.themeMenu.hidden) closeThemeMenu();
+  if (!supportsPopover && !els.themePicker.contains(e.target) && isThemeMenuOpen()) closeThemeMenu();
 });
 
 /**
@@ -727,20 +755,39 @@ document.addEventListener('click', (e) => {
  */
 document.addEventListener('keydown', (e) => {
   // Let Esc dismiss the theme menu first
-  if (e.key === 'Escape' && !els.themeMenu.hidden) {
+  if (e.key === 'Escape' && isThemeMenuOpen()) {
     e.preventDefault();
     closeThemeMenu();
     els.capture.focus();
     return;
   }
 
-  // Restart shortcuts (work anytime)
-  if (e.key === 'Tab' || e.key === 'Escape') {
+  // Esc restarts from anywhere
+  if (e.key === 'Escape') {
     e.preventDefault();
     restart();
     els.capture.focus();
     return;
   }
+
+  // Tab restarts while you're in the test; elsewhere (and Shift+Tab) it moves focus
+  // normally, so keyboard users can still reach the mode and theme buttons
+  if (e.key === 'Tab') {
+    if (e.target === els.capture && !e.shiftKey) {
+      e.preventDefault();
+      restart();
+      els.capture.focus();
+    }
+    return;
+  }
+
+  // On a focused button, Enter and Space must press the button, not drive the test
+  const onControl = e.target !== els.capture && e.target.closest && e.target.closest('button, a, input, select');
+  if (onControl && (e.key === 'Enter' || e.key === ' ')) return;
+
+  // Phones and IMEs report "Unidentified" / keyCode 229 here: the real text arrives
+  // as an input event on the hidden field instead (handled below)
+  if (e.isComposing || e.keyCode === 229 || e.key === 'Unidentified' || e.key === 'Process') return;
 
   // Enter ends the current test early (the only way to finish in infinite mode)
   if (e.key === 'Enter') {
@@ -765,12 +812,58 @@ document.addEventListener('keydown', (e) => {
   // Printable single characters only (ignore Shift, Ctrl, arrows, etc.)
   if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
+    if (onControl) els.capture.focus();
     handleChar(e.key);
   }
 });
 
-// Keep cursor aligned if the viewport changes (wrapping shifts positions)
-window.addEventListener('resize', moveCursor);
+/* -------------------------------------------------------------------------
+   Mobile / IME input. Virtual keyboards (and IMEs) don't send usable keydown
+   events, so read what lands in the hidden input instead, then reset it.
+   A zero-width sentinel character keeps Backspace working on an "empty" field.
+   On desktop, keydown above calls preventDefault, so nothing arrives here twice.
+   ------------------------------------------------------------------------- */
+const SENTINEL = '\u200b';
+let composing = false;
+let justComposed = false;   // true for the rest of the tick after compositionend
+
+function resetCapture() {
+  els.capture.value = SENTINEL;
+  try { els.capture.setSelectionRange(1, 1); } catch (e) { /* not focused yet */ }
+}
+
+function feedText(text) {
+  for (const ch of (text || '').replaceAll(SENTINEL, '')) {
+    if (ch === ' ') handleSpace();
+    else if (ch === '\n') { if (state.started && !state.finished) finish(); }
+    else handleChar(ch);
+  }
+}
+
+els.capture.addEventListener('compositionstart', () => { composing = true; });
+els.capture.addEventListener('compositionend', (e) => {
+  composing = false;
+  feedText(e.data);
+  resetCapture();
+  justComposed = true;
+  setTimeout(() => { justComposed = false; }, 0);
+});
+els.capture.addEventListener('input', (e) => {
+  // Composition text is handled once, at compositionend (some browsers send a
+  // final input event after it, which would otherwise count the word twice)
+  if (composing || e.isComposing || justComposed ||
+      e.inputType === 'insertCompositionText' || e.inputType === 'insertFromComposition') {
+    if (justComposed) resetCapture();
+    return;
+  }
+  if (e.inputType && e.inputType.startsWith('delete')) handleBackspace();
+  else feedText(e.data ?? els.capture.value);
+  resetCapture();
+});
+
+// Keep cursor aligned if the layout changes: resizes, wrapping, and the web font arriving
+new ResizeObserver(() => moveCursor()).observe(els.words);
+document.fonts?.ready.then(moveCursor);
 
 /* =========================================================================
    Init

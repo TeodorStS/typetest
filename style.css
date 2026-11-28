@@ -42,6 +42,22 @@ body {
   height: 100%;
 }
 
+/* Hidden visually, still read by screen readers */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One clear keyboard focus ring everywhere (buttons used to rely on a faint tint) */
+:where(button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 body {
   background: var(--bg);
   color: var(--fg);
@@ -352,7 +368,6 @@ body {
 .restart:focus-visible {
   color: var(--accent);
   background: var(--accent-soft);
-  outline: none;
 }
 
 .hint {
@@ -397,7 +412,6 @@ body {
 .theme-toggle:focus-visible {
   color: var(--fg);
   background: var(--accent-soft);
-  outline: none;
 }
 
 .theme-dot {
@@ -409,9 +423,14 @@ body {
 }
 
 .theme-menu {
-  position: absolute;
-  bottom: calc(100% + 0.5rem);
-  right: 0;
+  /* a popover lives in the top layer: reset the UA's centred placement and pin it above the toggle */
+  position: fixed;
+  inset: auto;
+  bottom: 4rem;
+  right: 1.25rem;
+  margin: 0;
+  border: none;
+  color: inherit;
   display: grid;
   grid-template-columns: repeat(2, max-content);
   gap: 0.2rem;
@@ -425,15 +444,17 @@ body {
   overflow-y: auto;
 }
 
-/* Slim scrollbar for the palette list */
-.theme-menu::-webkit-scrollbar {
-  width: 8px;
-}
-.theme-menu::-webkit-scrollbar-thumb {
-  background: var(--accent-soft);
-  border-radius: 8px;
+/* Slim scrollbar for the palette list (standard properties) */
+.theme-menu {
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-soft) transparent;
 }
 
+/* closed: hidden. Two separate rules on purpose: browsers that don't know
+   :popover-open drop the whole rule, and the [hidden] one is their fallback. */
+.theme-menu:not(:popover-open) {
+  display: none;
+}
 .theme-menu[hidden] {
   display: none;
 }
@@ -464,7 +485,7 @@ body {
   background: var(--accent-soft);
 }
 
-.theme-item.active {
+.theme-item[aria-pressed="true"] {
   color: var(--accent);
   background: var(--accent-soft);
 }
@@ -523,7 +544,26 @@ body {
 
   /* Keep the popup on-screen on narrow viewports */
   .theme-menu {
+    right: 0.75rem;
+    bottom: 3.25rem;
     max-width: calc(100vw - 1.5rem);
     overflow: auto;
   }
+}
+
+/* Don't sit under the iPhone home indicator */
+.theme-picker {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+  margin-right: env(safe-area-inset-right, 0px);
+}
+
+/* =========================================================================
+   Reduced motion: no blinking/gliding cursor, no sliding lines or fades
+   ========================================================================= */
+@media (prefers-reduced-motion: reduce) {
+  .cursor { animation: none; transition: background-color var(--theme-fade) ease; }
+  .words-inner { transition: none; }
+  .results.visible,
+  .new-best.show,
+  .theme-menu { animation: none; }
 }
