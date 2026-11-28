@@ -2,8 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- interactive-widget: on Android the page shrinks when the keyboard opens, so the words stay visible -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
   <title>typetest — minimal typing test</title>
+  <meta name="description" content="A minimal typing test with time, word-count and infinite modes, live WPM and 30 themes." />
+  <!-- most palettes are dark; script.js switches this per theme so native UI matches -->
+  <meta name="color-scheme" content="dark" />
 
   <!-- JetBrains Mono from Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -47,9 +51,10 @@
     <!-- Typing area -->
     <section class="test" id="test">
       <!-- Words render here as spans of per-character spans -->
-      <div class="words" id="words" role="textbox" aria-label="Typing test" tabindex="0"></div>
+      <div class="words" id="words"></div>
 
-      <!-- Hidden input captures keystrokes so mobile keyboards open -->
+      <!-- Hidden input captures keystrokes so mobile keyboards open.
+           It's the element that has focus, so it needs a real label (not aria-hidden). -->
       <input
         id="capture"
         class="capture"
@@ -58,9 +63,13 @@
         autocorrect="off"
         autocapitalize="off"
         spellcheck="false"
-        aria-hidden="true"
+        enterkeyhint="done"
+        aria-label="Type the words shown"
       />
     </section>
+
+    <!-- Screen reader announcement for the final result (the live stats change too often to announce) -->
+    <p class="visually-hidden" id="announce" role="status"></p>
 
     <!-- Results screen (revealed on finish) -->
     <section class="results" id="results" aria-hidden="true">
@@ -95,26 +104,27 @@
 
     <!-- Restart control -->
     <footer class="bottombar">
-      <button class="restart" id="restart" title="Restart (Tab or Esc)">restart</button>
+      <button class="restart" id="restart" type="button" title="Restart (Tab or Esc)">restart</button>
       <p class="hint"><kbd>tab</kbd> / <kbd>esc</kbd> — restart · <kbd>enter</kbd> — finish</p>
     </footer>
   </main>
 
   <!-- In-app theme switcher (fixed bottom-right) -->
   <div class="theme-picker" id="themePicker">
+    <!-- popovertarget: the browser opens/closes the list, closes it on Esc or an outside
+         click, and exposes the expanded state to screen readers — no JS needed for that -->
     <button
       class="theme-toggle"
       id="themeToggle"
       type="button"
-      aria-haspopup="true"
-      aria-expanded="false"
+      popovertarget="themeMenu"
       title="Change theme"
     >
       <span class="theme-dot" id="themeDot"></span>
       <span>theme</span>
     </button>
-    <!-- Menu items injected by JS -->
-    <div class="theme-menu" id="themeMenu" role="menu" hidden></div>
+    <!-- Theme buttons injected by JS -->
+    <div class="theme-menu" id="themeMenu" popover="auto" role="group" aria-label="Themes"></div>
   </div>
 
   <script src="script.js"></script>
